@@ -1,0 +1,13 @@
+# What the update needs, for the container image (python_requirements.txt is the full local environment).
+geopandas==1.1.2
+pandas==2.3.3
+numpy==2.4.0
+pyogrio==0.12.1
+pyproj==3.7.2
+pyshp==3.0.3
+shapely==2.1.2
+requests==2.32.5
+tqdm==4.67.1
+python-dotenv==1.2.1
+psycopg2-binary==2.9.13
+APScheduler==3.10.4

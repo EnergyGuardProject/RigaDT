@@ -4,9 +4,8 @@ Air Quality Level Classifier
 Reads a pollutant dataset in the ikmnea-gaisa-dati-YYYY.MM.json format
 (a list of monitoring stations, each with a "noverojumi" list of pollutant
 series, each with a "merijumi" list of {"datums", "vertiba"} measurements)
-and adds an air quality level to every measurement, based on the fixed
-1-hour average thresholds below. Works on any file in this format,
-regardless of which month/date it covers.  
+and classifies the daily averages by the fixed thresholds below. Works on
+any file in this format, regardless of which month/date it covers.
 Data source: https://data.gov.lv/dati/dataset/ikmenesa-gaisa-kvalitate - Air quality data per month 
 
 Level          PM2.5    PM10     NO2      SO2      O3
@@ -20,7 +19,7 @@ Extremely Poor >140     >270     >150     >275     >180
 
 Source: https://gmsd.riga.lv/main.php?i_lang=2
 
-Also builds a daily-average dataset from the classified data: one row per
+Builds a daily-average dataset: one row per
 station per day, with each pollutant's daily average and level, plus the
 day's overall level (the worst of its pollutant levels) and a
 main_pollutant column naming the pollutant that set that worst level.
@@ -28,8 +27,7 @@ main_pollutant column naming the pollutant that set that worst level.
 Usage:
     python classify_air_quality.py <path/to/ikmnea-gaisa-dati-YYYY.MM.json>
 
-Writes <input-name>-levels.json and <input-name>-daily.json in the same
-folder as the input file.
+Writes <input-name>-daily.json in the same folder as the input file.
 """
 
 import json
@@ -108,20 +106,6 @@ def classify(pollutant, value):
     return None
 
 
-def classify_dataset(data):
-    for station in data:
-        kept_series = []
-        for series in station.get("noverojumi", []):
-            pollutant = KODS_TO_POLLUTANT.get(series.get("kods"))
-            if pollutant is None:
-                continue
-            for measurement in series.get("merijumi", []):
-                measurement["limenis"] = classify(pollutant, measurement["vertiba"])
-            kept_series.append(series)
-        station["noverojumi"] = kept_series
-    return data
-
-
 def daily_dataset(data):
     """Mirror the source file's per-station shape (name, geom, one entry
     per pollutant with its unit), but with one row per day per pollutant
@@ -186,25 +170,21 @@ def daily_dataset(data):
     return stations
 
 
+def classify_file(input_path: Path, daily_path: Path) -> None:
+    """Write the daily classification of one downloaded month."""
+    with input_path.open(encoding="utf-8") as f:
+        data = json.load(f)
+    with daily_path.open("w", encoding="utf-8") as f:
+        json.dump(daily_dataset(data), f, ensure_ascii=False, indent=2)
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit("Usage: python classify_air_quality.py <input.json>")
 
     input_path = Path(sys.argv[1])
-    with input_path.open(encoding="utf-8") as f:
-        data = json.load(f)
-
-    classify_dataset(data)
-
-    output_path = input_path.with_name(f"{input_path.stem}-levels{input_path.suffix}")
-    with output_path.open("w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    print(f"Wrote {output_path}")
-
-    daily_records = daily_dataset(data)
     daily_path = input_path.with_name(f"{input_path.stem}-daily{input_path.suffix}")
-    with daily_path.open("w", encoding="utf-8") as f:
-        json.dump(daily_records, f, ensure_ascii=False, indent=2)
+    classify_file(input_path, daily_path)
     print(f"Wrote {daily_path}")
 
 

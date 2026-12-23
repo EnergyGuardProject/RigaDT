@@ -1,48 +1,11 @@
-import argparse
 import csv
-import json
+import sys
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "utils"))
 
-def normalize_cadastre(value: Any) -> Optional[str]:
-    if value is None:
-        return None
-    s = str(value).strip()
-    if not s:
-        return None
-    digits = "".join(ch for ch in s if ch.isdigit())
-    if not digits:
-        return None
-    if len(digits) < 14:
-        digits = digits.zfill(14)
-    return digits
-
-
-def parse_float(value: Any) -> Optional[float]:
-    if value is None:
-        return None
-    s = str(value).strip().replace(" ", "")
-    if not s:
-        return None
-    if "," in s and "." in s:
-        s = s.replace(".", "").replace(",", ".")
-    else:
-        s = s.replace(",", ".")
-    try:
-        return float(s)
-    except ValueError:
-        return None
-
-
-def parse_int(value: Any) -> Optional[int]:
-    n = parse_float(value)
-    if n is None:
-        return None
-    try:
-        return int(round(n))
-    except Exception:
-        return None
+from common import normalize_cadastre, parse_float, parse_int
 
 
 def has_building_data(props: Dict[str, Any]) -> bool:
@@ -117,51 +80,12 @@ def build_heating_lookup(csv_path: Path) -> Dict[str, Dict[str, Any]]:
     return lookup
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Fill missing building_data from Heating_2017-2024.csv fallback source."
-    )
-    parser.add_argument(
-        "--input",
-        required=True,
-        help="Input GeoJSON path",
-    )
-    parser.add_argument(
-        "--output",
-        required=True,
-        help="Output GeoJSON path",
-    )
-    parser.add_argument(
-        "--heating-csv",
-        default="./Heating_2017-2024.csv",
-        help="Path to Heating_2017-2024.csv",
-    )
-    parser.add_argument(
-        "--cadastre-field",
-        default="CODE",
-        help="Feature property that contains cadastre code",
-    )
-    args = parser.parse_args()
-
-    input_path = Path(args.input)
-    output_path = Path(args.output)
-    heating_csv_path = Path(args.heating_csv)
-
-    if not input_path.exists():
-        raise FileNotFoundError(f"Input not found: {input_path}")
-    if not heating_csv_path.exists():
-        raise FileNotFoundError(f"Heating CSV not found: {heating_csv_path}")
-
-    print(f"Loading fallback CSV: {heating_csv_path}")
+def fill_from_heating_csv(data: Dict[str, Any], heating_csv_path: Path,
+                          cadastre_field: str = "CODE") -> None:
+    """Fill the missing building_data of the buildings from Heating_2017-2024.csv, in place."""
     lookup = build_heating_lookup(heating_csv_path)
-    print(f"Fallback cadastre keys: {len(lookup)}")
-
-    with input_path.open("r", encoding="utf-8") as f:
-        data = json.load(f)
-
-    features = data.get("features", [])
-    if not isinstance(features, list):
-        raise ValueError("Invalid GeoJSON: features is not a list")
+    print(f"Heating CSV: {len(lookup)} cadastre numbers")
+    features = data["features"]
 
     missing_before = 0
     filled = 0
@@ -174,7 +98,7 @@ def main() -> None:
             continue
 
         missing_before += 1
-        cad = normalize_cadastre(props.get(args.cadastre_field))
+        cad = normalize_cadastre(props.get(cadastre_field))
         if not cad:
             no_cadastre += 1
             still_missing += 1
@@ -254,19 +178,5 @@ def main() -> None:
 
         filled += 1
 
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    with output_path.open("w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-
-    print("Done")
-    print(f"Input: {input_path}")
-    print(f"Output: {output_path}")
-    print(f"Features: {len(features)}")
-    print(f"Missing building_data before: {missing_before}")
-    print(f"Filled from fallback: {filled}")
-    print(f"Still missing building_data: {still_missing}")
-    print(f"Missing cadastre among missing building_data: {no_cadastre}")
-
-
-if __name__ == "__main__":
-    main()
+    print(f"Missing building_data: {missing_before}, filled from the heating CSV: {filled}, "
+          f"still missing: {still_missing} ({no_cadastre} without a cadastre number)")

@@ -1,4 +1,5 @@
-import argparse
+"""Download all records of the REA MapServer layer (heat consumption) into one JSON file."""
+
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,31 +19,15 @@ def fetch_json(url: str, params: dict, method: str = "GET") -> dict:
     return payload
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Download all REA MapServer layer records into one JSON file.")
-    parser.add_argument(
-        "--base-url",
-        default="https://georiga.lv/server/rest/services/REA/MapServer/0/query",
-        help="ArcGIS layer query endpoint.",
-    )
-    parser.add_argument(
-        "--out",
-        default="./script_pipeline/output/rea_all_features.json",
-        help="Output JSON file path.",
-    )
-    parser.add_argument(
-        "--chunk-size",
-        type=int,
-        default=500,
-        help="How many OBJECTIDs to request per call.",
-    )
-    args = parser.parse_args()
+BASE_URL = "https://georiga.lv/server/rest/services/REA/MapServer/0/query"  # ArcGIS layer query endpoint
+CHUNK_SIZE = 500  # OBJECTIDs requested per call
 
-    out_path = Path(args.out)
+
+def download_rea(out_path: Path) -> None:
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     count_payload = fetch_json(
-        args.base_url,
+        BASE_URL,
         {
             "where": "1=1",
             "returnCountOnly": "true",
@@ -52,7 +37,7 @@ def main() -> None:
     total = int(count_payload.get("count", 0))
 
     ids_payload = fetch_json(
-        args.base_url,
+        BASE_URL,
         {
             "where": "1=1",
             "returnIdsOnly": "true",
@@ -68,11 +53,11 @@ def main() -> None:
     fields = None
     spatial_reference = None
 
-    for index in range(0, len(object_ids), args.chunk_size):
-        chunk = object_ids[index : index + args.chunk_size]
+    for index in range(0, len(object_ids), CHUNK_SIZE):
+        chunk = object_ids[index : index + CHUNK_SIZE]
         chunk_ids = ",".join(str(object_id) for object_id in chunk)
         payload = fetch_json(
-            args.base_url,
+            BASE_URL,
             {
                 "objectIds": chunk_ids,
                 "outFields": "*",
@@ -93,7 +78,7 @@ def main() -> None:
         print(f"Fetched {len(features)}/{len(object_ids)} features")
 
     output = {
-        "source": args.base_url,
+        "source": BASE_URL,
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "reported_count": total,
         "downloaded_count": len(features),
@@ -110,6 +95,3 @@ def main() -> None:
     print(f"reported_count={total}")
     print(f"downloaded_count={len(features)}")
 
-
-if __name__ == "__main__":
-    main()

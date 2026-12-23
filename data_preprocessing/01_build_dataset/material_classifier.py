@@ -1,6 +1,3 @@
-import json
-import os
-from pathlib import Path
 from enum import Enum
 
 class MaterialWeight(Enum):
@@ -14,7 +11,6 @@ MATERIAL_CLASSIFICATION = {
     # Heavy materials
     "Dzelzsbetona": MaterialWeight.HEAVY,
     "Dzelzsbetons": MaterialWeight.HEAVY,
-    "Dzelzsbetona": MaterialWeight.HEAVY,
     "dzelzsbetona": MaterialWeight.HEAVY,
     "dzelzsbetons": MaterialWeight.HEAVY,
     "Betona": MaterialWeight.HEAVY,
