@@ -1,7 +1,11 @@
 
+import csv
+import json
 import logging
 import os
 from datetime import datetime, timezone
+from functools import lru_cache
+from pathlib import Path
 
 import psycopg2
 from psycopg2 import sql
@@ -24,6 +28,7 @@ def _required_setting(name):
 
 TAGS_METADATA = [
     {"name": "Authentication", "description": "Check who you are signed in as."},
+    {"name": "Digital Twin dataset", "description": "The merged building dataset, air quality and weather shown in the Digital Twin, updated monthly."},
     {"name": "Heat consumption", "description": "Monthly per-building heat consumption time series (GeoRiga REA)."},
     {"name": "Buildings (GeoRiga)", "description": "Existing, demolished and environment-degrading building footprints."},
     {"name": "Energy efficiency", "description": "Building energy efficiency indicators, renovated buildings and heat supply zones."},
@@ -357,6 +362,139 @@ def _register_dataset(ds):
 
 for _ds in DATASETS:
     _register_dataset(_ds)
+
+
+# ---------------------------------------------------------------------------
+# Digital Twin dataset endpoints (/dt/*)
+#
+# These read the files the dashboard uses, which data_preprocessing/run_pipeline.py
+# rewrites monthly. Each file is cached and reloaded when it changes on disk.
+# ---------------------------------------------------------------------------
+
+DATA_DIR = Path(os.getenv("DT_DATA_DIR", Path(__file__).resolve().parent.parent / "data"))
+DT_TAGS = ["Digital Twin dataset"]
+
+
+@lru_cache(maxsize=32)
+def _parse(path: Path, modified: int):
+    with path.open(encoding="utf-8-sig", newline="") as handle:
+        if path.suffix == ".csv":
+            return sorted(csv.DictReader(handle), key=lambda r: (r["DATETIME"], r["ABBREVIATION"]))
+        return json.load(handle)
+
+
+def _read(path: Path):
+    try:
+        return _parse(path, path.stat().st_mtime_ns)
+    except OSError:
+        raise HTTPException(status_code=503, detail=f"Dataset file {path.name} is not available")
+
+
+def _page(rows, limit, offset):
+    return {"total": len(rows), "limit": limit, "offset": offset, "data": rows[offset:offset + limit]}
+
+
+@app.get(
+    tags=DT_TAGS,
+    path="/dt/buildings",
+    summary="Residential buildings (merged dataset)",
+    description="""
+The final merged dataset shown in the Digital Twin: one record per residential
+building, updated monthly. Months of heat consumption from earlier updates are kept.
+
+| Fields | Content | Source |
+|---|---|---|
+| `CODE`, `PARCELCODE`, `GROUP_CODE`, `geometry` | Cadastre numbers and footprint (WGS84) | State Land Service spatial data (data.gov.lv) |
+| `building_data`, `building_use`, `building_kind`, `building_material`, `heavy_light`, `building_area` | Cadastral attributes and derived construction weight | State Land Service textual data (data.gov.lv) |
+| `ADDRESS` | Street address | Cadastre allowlist and heating data (static files) |
+| `heat_consumption_timeseries` | Heat consumption in MWh, keyed by `YYYY-MM` | GeoRiga REA |
+| `energy_class`, `reference_area_m2`, `heating_indicator`, `renovation`, `manufacture_year` | Energy performance | Riga multi-apartment energy efficiency indicators (data.gov.lv) |
+
+Only buildings with an energy class and a reference area are included. A month
+with `0` can mean that no reading was available.
+""",
+)
+def buildings(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+    cadastre_number: str = Query(None, description="Exact match on the building's 14-digit `CODE`."),
+    include_geometry: bool = Query(True, description="Include the footprint. Set to false for a smaller response."),
+):
+    features = _read(DATA_DIR / "DT_data_enriched.json")["features"]
+    if cadastre_number:
+        features = [f for f in features if f["properties"]["CODE"] == cadastre_number]
+        if not features:
+            raise HTTPException(status_code=404, detail="No building found for this cadastre number")
+    page = _page(features, limit, offset)
+    page["data"] = [
+        {**f["properties"], **({"geometry": f["geometry"]} if include_geometry else {})}
+        for f in page["data"]
+    ]
+    return page
+
+
+@app.get(
+    tags=DT_TAGS,
+    path="/dt/air-quality",
+    summary="Daily air quality by station",
+    description=(
+        "Daily averages of PM2.5, PM10, NO2, SO2 and O3 per monitoring station, with an air "
+        "quality level for each pollutant and for the day. Station coordinates are LKS-92 "
+        "(EPSG:3059). Source: monthly air quality data on data.gov.lv (`ikmenesa-gaisa-kvalitate`), "
+        "averaged and classified by the Digital Twin's preprocessing."
+    ),
+)
+def air_quality(
+    month: str = Query(None, pattern=r"^\d{4}-\d{2}$", description="`YYYY-MM`; the latest month if omitted."),
+):
+    files = {
+        p.name.split("-")[3].replace(".", "-"): p
+        for p in DATA_DIR.glob("ikmnea-gaisa-dati-*-daily.json")
+    }
+    if not files:
+        raise HTTPException(status_code=503, detail="Air quality files are not available")
+    month = month or max(files)
+    if month not in files:
+        raise HTTPException(status_code=404, detail="No air quality data for this month")
+    return {"month": month, "available_months": sorted(files), "data": _read(files[month])}
+
+
+@app.get(
+    tags=DT_TAGS,
+    path="/dt/weather",
+    summary="Hourly weather observations",
+    description="""
+Hourly observations for Riga's meteorological stations, ordered by time.
+Source: hydrometeorological observations on data.gov.lv; history is accumulated
+by the monthly update.
+
+`station_id`: `RIGASLU` (Rīga Universitāte) or `DAUGAVGR` (Daugavgrīva).
+
+Common `parameter` values: `HTDRY` air temperature (°C), `HATMN` / `HATMX` minimum /
+maximum temperature (°C), `HRLH` relative humidity (%), `HPRAB` precipitation (mm),
+`HSNOW` snow depth (cm), `HWNDS` wind speed (m/s), `HWDAV` wind direction (°),
+`HWSMX` wind gusts (m/s), `HPRSL` sea-level pressure (hPa).
+""",
+)
+def weather(
+    station_id: str = Query(..., pattern=r"^[A-Z]+$"),
+    parameter: str = Query(None, description="Observation code, e.g. `HTDRY`."),
+    start: str = Query(None, description="Earliest time, ISO format, e.g. `2026-11-01`."),
+    end: str = Query(None, description="Latest time, ISO format (exclusive)."),
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+):
+    path = DATA_DIR / f"meteo_data_{station_id}.csv"
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Unknown station")
+    rows = [
+        {"datetime": r["DATETIME"], "parameter": r["ABBREVIATION"], "value": r["VALUE"]}
+        for r in _read(path)
+        if (not parameter or r["ABBREVIATION"] == parameter)
+        and (not start or r["DATETIME"] >= start)
+        and (not end or r["DATETIME"] < end)
+    ]
+    return _page(rows, limit, offset)
 
 
 @app.get(

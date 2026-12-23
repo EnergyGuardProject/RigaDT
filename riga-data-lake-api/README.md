@@ -54,6 +54,16 @@ Tokens are verified locally against the realm's public keys (RS256, issuer and e
 | GET | `/cadastre/parcels` | Cadastral parcel geometries (`code` = parcel number)* |
 | GET | `/cadastre/cadastral-groups` | Cadastral group geometries |
 
+### Digital Twin dataset (`/dt/*`)
+
+These serve the same files as the dashboard, read from `../data` (mounted read-only at `/data`). `data_preprocessing/run_pipeline.py` rewrites them monthly and the API picks up changes without a restart. Full field descriptions are in `/docs`.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/dt/buildings` | Merged residential building dataset (`limit`, `offset`, `cadastre_number`, `include_geometry`) |
+| GET | `/dt/air-quality` | Daily air quality by station for one month (`month=YYYY-MM`) |
+| GET | `/dt/weather` | Hourly weather observations (`station_id`, `parameter`, `start`, `end`, `limit`, `offset`) |
+
 ### Dataset endpoints (`/georiga/*` and `/cadastre/*`)
 
 One endpoint per table of the `gis` and `cadastre` schemas. They all return `{ "total", "limit", "offset", "data": [...] }` ordered by primary key.

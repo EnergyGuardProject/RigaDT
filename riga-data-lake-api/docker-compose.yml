@@ -12,6 +12,11 @@ services:
     command: uvicorn app:app --host 0.0.0.0 --port 8001 --root-path /riga-data-lake-api
     ports:
       - "127.0.0.1:9007:8001"
+    environment:
+      - DT_DATA_DIR=/data
+    # The directory, not single files: updates replace files, which a file mount misses.
+    volumes:
+      - ../data:/data:ro
     networks:
       - default
       - energyguard_net
