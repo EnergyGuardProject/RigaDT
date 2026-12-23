@@ -1,0 +1,6 @@
+data
+output
+dev-scripts
+.env
+__pycache__
+**/__pycache__

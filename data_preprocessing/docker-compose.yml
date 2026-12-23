@@ -1,0 +1,34 @@
+# The monthly update, scheduled inside the container (see scheduler.py).
+#
+#   docker compose up -d --build
+#   docker compose logs -f
+#
+# Needs data_preprocessing/.env with the dashboard database login (see README.md).
+services:
+  riga-dt-pipeline:
+    build: .
+    container_name: riga-dt-pipeline
+    restart: unless-stopped
+    user: "1007:1007"   # the owner of ../data, so the files it writes stay readable to the others
+    env_file: .env
+    environment:
+      - TZ=Europe/Riga
+    volumes:
+      # What the dashboard copy and the API serve: replaced by each update.
+      - ../data:/app/data
+      - ./output:/app/data_preprocessing/output
+      # The two static inputs (the cadastre allowlist and the heating CSV), which are never downloaded.
+      - ./static:/app/data_preprocessing/static:ro
+    networks:
+      - frontend
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+networks:
+  frontend:
+    # The dashboard's network, where its database container is reachable.
+    external: true
+    name: energyguard-frontend_default
