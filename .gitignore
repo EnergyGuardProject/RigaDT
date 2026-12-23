@@ -25,7 +25,6 @@ Thumbs.db
 # Data and outputs (do not commit large datasets or generated outputs)
 data/
 output/
-merged_output_residential/
 *.geojson
 *.csv
 
@@ -79,8 +78,11 @@ building_heat_series.json
 rea_all_features.json
 
 # Pipeline-generated outputs
-output/*.json
-output/*.geojson
-output/*.csv
-pipeline_metrics_report.txt
 /inergy_stateland
+# Published GeoJSON versions
+data_preprocessing/geojson_backup/
+
+# Local secrets
+.env
+# Hand-over material with credentials: never commit
+dev-scripts/
